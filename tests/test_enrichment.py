@@ -1,11 +1,12 @@
 """Unit tests for app/services/enrichment.py."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-from openai import APIError, APIStatusError
+from openai import APIConnectionError, APIError, APIStatusError
 
 from app.models import TicketCategory, TicketPriority, TicketSentiment
 from app.schemas import EnrichmentResult
@@ -139,7 +140,7 @@ async def test_enrich_ticket_timeout_returns_timeout():
         new_callable=AsyncMock,
         side_effect=TimeoutError(),
     ):
-        result, error = await enrich_ticket("title", "body")
+        result, error = await enrich_ticket("title", "body", 5.0)
 
     assert result is None
     assert error == "timeout"
@@ -158,7 +159,42 @@ async def test_enrich_ticket_success_passes_through():
         new_callable=AsyncMock,
         return_value=(expected, None),
     ):
-        result, error = await enrich_ticket("title", "body")
+        result, error = await enrich_ticket("title", "body", 5.0)
 
     assert error is None
     assert result == expected
+
+
+@pytest.mark.asyncio
+async def test_invalid_tool_arguments_are_not_logged(caplog):
+    secret = "customer text 4111 secret"
+    mock = _mock_client(response=_response([_tool_call(args=secret)]))
+    with patch("app.services.enrichment.get_client", return_value=mock):
+        result, error = await _call_llm("title", "body")
+
+    assert result is None
+    assert error == "invalid_tool_input"
+    assert secret not in caplog.text
+    assert "JSONDecodeError" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_call_llm_connection_error_is_transient_code():
+    mock = _mock_client(side_effect=APIConnectionError(request=_REQUEST))
+    with patch("app.services.enrichment.get_client", return_value=mock):
+        result, error = await _call_llm("title", "body")
+
+    assert result is None
+    assert error == "connection_error"
+
+
+@pytest.mark.asyncio
+async def test_enrich_ticket_applies_the_given_timeout():
+    async def slow(_title, _body):
+        await asyncio.sleep(0.5)
+
+    with patch("app.services.enrichment._call_llm", side_effect=slow):
+        result, error = await enrich_ticket("title", "body", 0.01)
+
+    assert result is None
+    assert error == "timeout"

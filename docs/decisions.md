@@ -2,7 +2,7 @@
 
 ## 1. Sync LLM call with a short limit, background retries after a timeout
 
-**What:** `POST /tickets` calls the LLM and waits at most `LLM_TIMEOUT_SECONDS` (5 s). If the answer comes in time, the handler returns `201` with the full record. On a timeout the ticket stays `pending`, the handler returns `202`, and a background task finishes the work.
+**What:** `POST /tickets` calls the LLM and waits at most `LLM_TIMEOUT_SECONDS` (5 s). If the answer comes in time, the handler returns `201` with the full record. On a timeout or a temporary error (429, 5xx, no connection) the ticket stays `pending`, the handler returns `202`, and a background task finishes the work.
 
 The background task has its own limit, `LLM_BACKGROUND_TIMEOUT_SECONDS` (60 s). It makes up to `LLM_BACKGROUND_ATTEMPTS` (3) calls. It retries only on a timeout, on 429, on 5xx and on connection errors. A short backoff separates the calls. Other errors, such as an invalid answer, end in `failed` at once.
 

@@ -18,7 +18,7 @@ flowchart TD
     D --> E[Mask PII and call the LLM, 5 s limit]
     E -- answer in time --> F[Save result, 201 completed]
     E -- permanent error --> G[Save error, 201 failed]
-    E -- timeout --> H[202 pending]
+    E -- timeout, 429, 5xx --> H[202 pending]
     H --> I[Background task: up to 3 calls, 60 s each]
     I -- answer --> J[completed]
     I -- still failing --> K[failed]
@@ -85,7 +85,7 @@ curl "http://localhost:8000/tickets?since=2026-04-01T00:00:00Z"
 
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/tickets` | Creates a ticket. Returns `201` with the enriched record, `202` if the LLM was slow, `200` for a duplicate. |
+| `POST` | `/tickets` | Creates a ticket. Returns `201` with the enriched record, `202` if the LLM was slow or briefly unavailable, `200` for a duplicate. |
 | `GET` | `/tickets` | Lists tickets. Filters: `category`, `priority`, `since`. Paging: `limit` (max 100), `offset`. |
 | `GET` | `/tickets/{id}` | Returns one ticket. |
 | `GET` | `/healthz` | Health check. |

@@ -69,7 +69,7 @@ async def _sweep_pending_tickets() -> None:
 
 
 app = FastAPI(
-    title="BuildIt Support Ticket Triage API",
+    title="Support Ticket Triage API",
     version="0.1.0",
     description="Ingest support tickets, enrich with LLM, store, and query.",
     lifespan=lifespan,

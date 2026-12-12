@@ -11,16 +11,16 @@ from app.models import EnrichmentStatus, Ticket, TicketCategory, TicketPriority,
 from app.schemas import EnrichmentResult
 
 TICKET_PAYLOAD = {
-    "title": "Charged twice for October subscription",
-    "body": "I see two charges of €49 on my card from Oct 3. Please refund one.",
-    "customer_email": "anna@example.com",
+    "title": "Invoice shows the wrong VAT rate",
+    "body": "The invoice from 12 March lists 19 percent VAT. It should be 20 percent.",
+    "customer_email": "maria@example.com",
 }
 
 ENRICHMENT_RESULT = EnrichmentResult(
     category=TicketCategory.billing,
     priority=TicketPriority.high,
     sentiment=TicketSentiment.negative,
-    summary="Customer was charged twice and requests a refund.",
+    summary="Customer reports a wrong VAT rate and asks for a corrected invoice.",
 )
 
 
@@ -30,7 +30,7 @@ def build_ticket(**overrides) -> Ticket:
     t = Ticket(
         title=TICKET_PAYLOAD["title"],
         body=TICKET_PAYLOAD["body"],
-        customer_email="anna@example.com",
+        customer_email="maria@example.com",
         fingerprint="a" * 64,
         enrichment_status=EnrichmentStatus.pending,
     )

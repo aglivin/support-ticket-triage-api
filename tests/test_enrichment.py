@@ -17,7 +17,7 @@ VALID_ARGS = json.dumps(
         "category": "billing",
         "priority": "high",
         "sentiment": "negative",
-        "summary": "Customer was charged twice and requests a refund.",
+        "summary": "Customer reports a wrong VAT rate and asks for a corrected invoice.",
     }
 )
 
@@ -60,7 +60,7 @@ def _mock_client(
 async def test_call_llm_success_returns_enrichment_result():
     mock = _mock_client(response=_response([_tool_call()]))
     with patch("app.services.enrichment.get_client", return_value=mock):
-        result, error = await _call_llm("Charged twice", "I see two charges")
+        result, error = await _call_llm("Wrong VAT rate", "The invoice lists 19 percent")
 
     assert error is None
     assert isinstance(result, EnrichmentResult)
@@ -152,7 +152,7 @@ async def test_enrich_ticket_success_passes_through():
         category=TicketCategory.billing,
         priority=TicketPriority.high,
         sentiment=TicketSentiment.negative,
-        summary="Customer charged twice.",
+        summary="Customer asks for a corrected invoice.",
     )
     with patch(
         "app.services.enrichment._call_llm",

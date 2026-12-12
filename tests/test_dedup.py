@@ -13,26 +13,26 @@ from tests.conftest import TICKET_PAYLOAD, build_ticket
 
 
 def test_fingerprint_is_deterministic():
-    fp1 = compute_fingerprint("anna@example.com", "Hello world", 1)
-    fp2 = compute_fingerprint("anna@example.com", "Hello world", 1)
+    fp1 = compute_fingerprint("maria@example.com", "Hello world", 1)
+    fp2 = compute_fingerprint("maria@example.com", "Hello world", 1)
     assert fp1 == fp2
 
 
 def test_fingerprint_normalises_whitespace_and_case():
-    fp1 = compute_fingerprint("ANNA@EXAMPLE.COM", "Hello   world\n", 1)
-    fp2 = compute_fingerprint("anna@example.com", "Hello world", 1)
+    fp1 = compute_fingerprint("MARIA@EXAMPLE.COM", "Hello   world\n", 1)
+    fp2 = compute_fingerprint("maria@example.com", "Hello world", 1)
     assert fp1 == fp2
 
 
 def test_fingerprint_differs_by_email():
-    fp1 = compute_fingerprint("anna@example.com", "Same body", 1)
+    fp1 = compute_fingerprint("maria@example.com", "Same body", 1)
     fp2 = compute_fingerprint("bob@example.com", "Same body", 1)
     assert fp1 != fp2
 
 
 def test_fingerprint_differs_by_body():
-    fp1 = compute_fingerprint("anna@example.com", "First message", 1)
-    fp2 = compute_fingerprint("anna@example.com", "Second message", 1)
+    fp1 = compute_fingerprint("maria@example.com", "First message", 1)
+    fp2 = compute_fingerprint("maria@example.com", "Second message", 1)
     assert fp1 != fp2
 
 
@@ -64,8 +64,8 @@ async def test_duplicate_within_window_returns_existing_ticket_with_200(client, 
 
 
 def test_fingerprint_differs_by_bucket():
-    fp1 = compute_fingerprint("anna@example.com", "Same body", 1)
-    fp2 = compute_fingerprint("anna@example.com", "Same body", 2)
+    fp1 = compute_fingerprint("maria@example.com", "Same body", 1)
+    fp2 = compute_fingerprint("maria@example.com", "Same body", 2)
     assert fp1 != fp2
 
 
@@ -85,7 +85,7 @@ class FakeTicketTable:
         return result
 
 
-def ticket_created_at(moment, email="anna@example.com", body="Same body"):
+def ticket_created_at(moment, email="maria@example.com", body="Same body"):
     window = settings.dedup_window_minutes * 60
     bucket = int(moment.timestamp()) // window
     return build_ticket(
@@ -138,6 +138,6 @@ async def test_find_recent_duplicate_ignores_rows_older_than_window():
     session = FakeTicketTable(old)
 
     with patch("app.services.dedup._now", return_value=now):
-        found = await find_recent_duplicate(session, "anna@example.com", "Same body")
+        found = await find_recent_duplicate(session, "maria@example.com", "Same body")
 
     assert found is None

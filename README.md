@@ -1,137 +1,150 @@
-# Support Ticket Triage API
+# support-ticket-triage-api
 
-## What this is
+[![ci](https://github.com/aglivin/support-ticket-triage-api/actions/workflows/ci.yml/badge.svg)](https://github.com/aglivin/support-ticket-triage-api/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A FastAPI service that accepts support tickets, sends them to GPT-4o-mini for classification and summarisation, and stores the results in Postgres. Built as a take-home case study. The stack is Python 3.11 / FastAPI / SQLAlchemy 2.0 async / asyncpg / Alembic / Docker.
+A FastAPI service that triages support tickets with an LLM and stores them in Postgres. A customer posts a ticket. The service masks personal data, asks the model for a category, a priority, a sentiment and a one-line summary, and saves the result. The support team then lists and filters the tickets.
 
-## Run it locally
+## How a request flows
 
-1. Go to the project folder and set your OpenAI key in `.env`:
-   ```bash
-   cd buildit-support-tickets
-   # open .env and set OPENAI_API_KEY=sk-proj-...
-   ```
-2. Start the stack:
-   ```bash
-   docker compose up --build
-   ```
-   Alembic migrations run automatically before the app starts — no manual setup needed.
-3. Open the interactive docs: http://localhost:8000/docs
+```mermaid
+flowchart TD
+    A[POST /tickets] --> B{Same ticket in the dedup window?}
+    B -- yes --> C[200 with the existing ticket]
+    B -- no --> D[Save ticket as pending]
+    D --> E[Mask PII and call the LLM, 5 s limit]
+    E -- answer in time --> F[Save result, 201 completed]
+    E -- permanent error --> G[Save error, 201 failed]
+    E -- timeout --> H[202 pending]
+    H --> I[Background task: up to 3 calls, 60 s each]
+    I -- answer --> J[completed]
+    I -- still failing --> K[failed]
+    L[Startup sweep] --> I
+```
 
-## Environment variables
+## What it shows
 
-| Variable | What it does | Default |
-|---|---|---|
-| `OPENAI_API_KEY` | OpenAI API key for ticket enrichment | *(required)* |
-| `DATABASE_URL` | Async Postgres connection string | `postgresql+asyncpg://postgres:postgres@localhost:5433/buildit` |
-| `LLM_MODEL` | Model used for classification | `gpt-4o-mini` |
-| `LLM_TIMEOUT_SECONDS` | Hard timeout on the sync enrichment call | `5.0` |
-| `DEDUP_WINDOW_MINUTES` | Window in which identical tickets dedupe | `5` |
+- A synchronous LLM call with a short limit, and a background retry for slow answers.
+- PII masking before any text reaches the LLM.
+- Idempotent ticket creation with a time-bucketed fingerprint.
+- A fully async stack: FastAPI, SQLAlchemy 2.0, asyncpg and Alembic.
+- Tests that never call the real LLM.
 
-`DATABASE_URL` in `.env.example` points at `localhost:5433` (the host-facing port). Inside docker-compose the `api` service overrides it to `db:5432` automatically — you don't need to change anything.
+## Quick start
 
-## API endpoints
+You need Docker and an OpenAI API key.
 
-| Method | Path | What it does |
-|---|---|---|
-| `POST` | `/tickets` | Create a ticket; returns enriched record (`201`) or `202` if LLM timed out |
-| `GET` | `/tickets` | List tickets with optional filters and pagination |
-| `GET` | `/tickets/{id}` | Fetch a single ticket by UUID |
-| `GET` | `/healthz` | Health check |
+```bash
+cp .env.example .env
+```
 
-### POST /tickets
+Open `.env` and set `OPENAI_API_KEY`. Then start the stack:
 
-Returns `201 Created` with the enriched ticket. If the LLM took longer than `LLM_TIMEOUT_SECONDS`, returns `202 Accepted` — the ticket is saved with `enrichment_status: pending` and enrichment finishes in the background.
+```bash
+docker compose up --build
+curl localhost:8000/healthz
+```
+
+The migrations run before the app starts. The interactive docs are at http://localhost:8000/docs.
+
+Send a ticket:
 
 ```bash
 curl -X POST http://localhost:8000/tickets \
   -H 'Content-Type: application/json' \
-  -d '{"title":"Charged twice for October subscription","body":"Hi, I see two charges of EUR49 on my card from Oct 3. Please refund one. This is the second time this happens and I am getting frustrated.","customer_email":"anna@example.com"}'
+  -d '{"title":"Invoice shows the wrong VAT rate","body":"The invoice from 12 March lists 19 percent VAT. My company is in Austria and should pay 20 percent. Please send a corrected invoice.","customer_email":"maria@example.com"}'
 ```
+
+More sample tickets:
 
 ```bash
 curl -X POST http://localhost:8000/tickets \
   -H 'Content-Type: application/json' \
-  -d '{"title":"App crashes on PDF export","body":"Every time I try to export my project to PDF the app freezes completely and I lose unsaved work. I am on v2.3.1, macOS 14.2. Happens 100% of the time with files over ~20 pages.","customer_email":"dev@startup.io"}'
-```
+  -d '{"title":"CSV import stops at row 500","body":"Every import of a file with more than 500 rows ends with an error and no rows are saved. I use version 4.2 in Firefox.","customer_email":"jan@example.net"}'
 
-```bash
 curl -X POST http://localhost:8000/tickets \
   -H 'Content-Type: application/json' \
-  -d '{"title":"Love the new dashboard","body":"Just wanted to say the redesign is great. Much cleaner. Would be amazing to have dark mode though - my eyes will thank you.","customer_email":"happy@customer.com"}'
-```
+  -d '{"title":"Weekly summary email","body":"It would help our team to get one email every Monday with the open items. Thank you for the great product.","customer_email":"team@example.org"}'
 
-```bash
 curl -X POST http://localhost:8000/tickets \
   -H 'Content-Type: application/json' \
-  -d '{"title":"Can'\''t log in","body":"Password reset email never arrives. Checked spam. Tried three times over the last hour. My account email is below.","customer_email":"locked.out@example.org"}'
+  -d '{"title":"Cannot change the workspace owner","body":"The former owner left the company. I am an admin and the owner field is read only. I need to move the workspace today.","customer_email":"admin@example.com"}'
 ```
 
-### GET /tickets
-
-Filters: `category` (`billing` | `bug` | `feature_request` | `account` | `other`), `priority` (`low` | `medium` | `high` | `urgent`), `since` (ISO-8601 datetime). Pagination: `limit` (default 20, max 100), `offset`.
+List and filter tickets:
 
 ```bash
 curl "http://localhost:8000/tickets?category=billing&priority=high&limit=10"
 curl "http://localhost:8000/tickets?since=2026-04-01T00:00:00Z"
 ```
 
-Submitting the same ticket (same email + body, whitespace-normalised) within 5 minutes returns `200 OK` with the existing record. No second LLM call is made.
+## API
 
-## Architecture decisions
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/tickets` | Creates a ticket. Returns `201` with the enriched record, `202` if the LLM was slow, `200` for a duplicate. |
+| `GET` | `/tickets` | Lists tickets. Filters: `category`, `priority`, `since`. Paging: `limit` (max 100), `offset`. |
+| `GET` | `/tickets/{id}` | Returns one ticket. |
+| `GET` | `/healthz` | Health check. |
 
-**1. Sync LLM call with 5 s timeout, fall back to background task on timeout**
+## Configuration
 
-**What:** `enrich_ticket` wraps the OpenAI call in `asyncio.wait_for(..., timeout=5s)` ([enrichment.py:61–68](app/services/enrichment.py)). If it finishes in time the handler returns `201` with full enrichment. On `TimeoutError` the ticket is saved as `pending`, the handler returns `202 Accepted`, and `BackgroundTasks.add_task` finishes enrichment after the response is sent ([tickets.py:99–106](app/api/tickets.py)).
+Set these in `.env`. Defaults are in `app/config.py`.
 
-**Why:** sync-only blocks every request for the full LLM round-trip (~1–3 s p50, up to 10 s at p99). Pure async (decouple POST from LLM entirely) needs Redis + a separate worker service. The hybrid keeps p50 users whole while bounding POST latency for everyone else.
+| Variable | What it does | Default |
+|---|---|---|
+| `OPENAI_API_KEY` | OpenAI API key | none, required |
+| `DATABASE_URL` | Async Postgres connection string | `postgresql+asyncpg://postgres:postgres@localhost:5433/tickets` |
+| `LLM_MODEL` | Model used for triage | `gpt-4o-mini` |
+| `LLM_TIMEOUT_SECONDS` | Limit for the LLM call inside `POST /tickets` | `5.0` |
+| `LLM_BACKGROUND_TIMEOUT_SECONDS` | Limit for each LLM call in the background task | `60.0` |
+| `LLM_BACKGROUND_ATTEMPTS` | Calls in the background task before `failed` | `3` |
+| `SWEEP_CONCURRENCY` | Pending tickets the startup sweep handles at once | `5` |
+| `DEDUP_WINDOW_MINUTES` | Window in which an identical ticket is a duplicate | `5` |
 
-**Trade-off:** `BackgroundTasks` has no supervisor. A process restart mid-flight leaves the ticket `pending` forever — mitigated by the startup sweep in [`main.py:22–44`](app/main.py) that re-enqueues tickets older than 1 minute. For production the right fix is ARQ + Redis, which I deferred as out of scope here.
+Docker Compose maps Postgres to host port 5433. The `api` service overrides `DATABASE_URL` to use `db:5432`.
 
----
+## Project structure
 
-**2. Regex PII masking before sending to LLM; plaintext storage at rest**
+```text
+app/
+  api/tickets.py       endpoints and the background task
+  services/            enrichment, PII masking, dedup
+  llm/                 OpenAI client, prompt and tool schema
+  main.py              app, lifespan and startup sweep
+  models.py            SQLAlchemy model
+alembic/               migrations
+tests/                 pytest suite
+scripts/smoke_test.sh  smoke test against a running stack
+docs/decisions.md      architecture decisions
+```
 
-**What:** `mask_for_llm` runs 5 regex passes over title and body before the OpenAI call — API keys (Anthropic, OpenAI, Stripe, AWS, long base64 blobs), IBANs, card-like digit sequences, email local parts (domain is kept as a priority signal), and phone numbers ([pii.py:22–34](app/services/pii.py)). `customer_email` as a field is never sent to the LLM at all. Tickets are stored as plaintext in Postgres.
+## Tests
 
-**Why:** masking covers the most common accidental leaks without a dedicated NLP service. Plaintext DB storage is deliberate — app-level AES-GCM encryption with a key in env is security theatre: if an attacker has the DB dump they almost certainly have the env too. A real deployment would use pgcrypto or disk-level TDE backed by a secrets manager.
+```bash
+uv sync
+uv run pytest --cov=app
+uv run ruff check . && uv run ruff format --check .
+uv run mypy app
+```
 
-**Trade-off:** regex doesn't catch names, addresses, or national IDs. A paraphrased secret (e.g. "my key is A K I A...") would slip through. For production I'd add Microsoft Presidio.
+The tests need no database and no API key. `bash scripts/smoke_test.sh` starts the stack and calls the real API, so it needs a real key.
 
----
+CI runs the same checks. It also runs `alembic upgrade head` on Postgres 16 and builds the Docker image.
 
-**3. SHA-256 fingerprint dedup with a 5-minute lookup window**
+## Limitations
 
-**What:** `compute_fingerprint` hashes `(email_lower + whitespace-normalised body)` with SHA-256 ([dedup.py:12–15](app/services/dedup.py)). The optimistic path does a SELECT before INSERT. A `UNIQUE` constraint on `fingerprint` handles the race: on `IntegrityError` the handler rolls back and re-fetches the existing ticket ([tickets.py:74–83](app/api/tickets.py)).
+- `BackgroundTasks` has no supervisor. A restart loses running retries. The startup sweep picks up tickets that stay pending.
+- The dedup check matches exact text only. A reworded ticket is a new ticket.
+- Masking uses regular expressions. It does not find names or addresses.
+- Tickets are stored as plain text in Postgres.
+- There is no authentication and no rate limit.
 
-**Why:** covers double-click submits and widget retries. The `UNIQUE` constraint makes it safe under concurrent requests without any locking. Returning `200` (rather than `409`) follows Stripe-style idempotency — the client always gets a valid ticket regardless of whether it was a duplicate.
+The reasons behind these choices are in [docs/decisions.md](docs/decisions.md).
 
-**Trade-off:** exact-match only — a paraphrased duplicate is not caught. The constraint is global (no time-based partial index), so an identical ticket submitted a year later returns the old record rather than creating a new one. Acceptable here; a year-old identical complaint is the same complaint.
+## Author and license
 
----
-
-**4. FastAPI + SQLAlchemy 2.0 async + asyncpg + Alembic**
-
-**What:** fully async stack — async FastAPI handlers, async SQLAlchemy sessions, asyncpg driver, `asyncio.wait_for` for the LLM timeout.
-
-**Why:** the LLM call dominates latency. A sync WSGI server would block one thread per in-flight request during that window. Async lets a small process handle many concurrent tickets without thread-pool pressure.
-
-**Trade-off:** SQLAlchemy's async session API is more verbose than the sync one (`await session.execute(select(...))` instead of `session.query(...)`). Alembic's `env.py` needs manual wiring for async connections — it doesn't do this out of the box.
-
----
-
-**5. Single-table schema with native Postgres ENUMs and composite indexes**
-
-**What:** one `tickets` table. `category`, `priority`, `sentiment`, and `enrichment_status` are Postgres `ENUM` types. Composite indexes on `(category, created_at)` and `(priority, created_at)` cover the two main query shapes in `GET /tickets`. A `UNIQUE` constraint on `fingerprint` enforces dedup at the DB layer.
-
-**Why:** the only access patterns are filter-by-category + sort-by-date and filter-by-priority + sort-by-date. Composite indexes serve both directly without a full scan. ENUMs enforce valid values at the DB layer — no application-side validation needed for those columns.
-
-**Trade-off:** adding a new category or priority value requires an `ALTER TYPE` migration, not just a code change. If the value set were expected to change frequently a lookup table would be more flexible.
-
-## What I'd do with more time
-
-- **Durable background queue (ARQ + Redis).** The current `BackgroundTasks` approach survives only within a single process lifetime. ARQ would give retries, dead-letter queues, and visibility into stuck jobs.
-- **Semantic dedup with pgvector.** The current SHA-256 fingerprint misses paraphrased duplicates ("charged twice" vs "double billed"). Embedding similarity at query time would catch those.
-- **Structured logging with structlog.** Right now logs are plain text with no correlation IDs. Adding `ticket_id` and `enrichment_status` to every log line would make incidents debuggable from logs alone.
-- **Per-email rate limiting.** Nothing stops a single address from flooding `POST /tickets` and burning LLM budget. `slowapi` + Redis would handle this in a few lines.
-- **Proper PII detection via Presidio.** The current 5-pass regex catches obvious patterns but misses names, addresses, and national IDs. Microsoft Presidio runs locally and covers a much wider surface.
+Created by Andrei Glivinschi ([@aglivin](https://github.com/aglivin)). The code and the documentation are open under the [MIT License](LICENSE): you can use and change them, but the copyright notice with the author name must stay in every copy.

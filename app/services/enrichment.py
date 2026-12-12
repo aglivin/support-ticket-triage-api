@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 
-from openai import APIError, APIStatusError
+from openai import APIConnectionError, APIError, APIStatusError
 from pydantic import ValidationError
 
 from app.config import settings
@@ -37,6 +37,9 @@ async def _call_llm(title: str, body: str) -> tuple[EnrichmentResult | None, str
     except APIStatusError as exc:
         logger.error("OpenAI API error status=%s", exc.status_code)
         return None, f"api_error:{exc.status_code}"
+    except APIConnectionError as exc:
+        logger.error("OpenAI connection error type=%s", type(exc).__name__)
+        return None, "connection_error"
     except APIError as exc:
         logger.error("OpenAI API error type=%s", type(exc).__name__)
         return None, "unexpected_error"
@@ -53,14 +56,16 @@ async def _call_llm(title: str, body: str) -> tuple[EnrichmentResult | None, str
     try:
         result = EnrichmentResult.model_validate(json.loads(tool_call.function.arguments))
         return result, None
-    except (json.JSONDecodeError, ValidationError):
-        logger.warning("Invalid tool_call arguments: %s", tool_call.function.arguments)
+    except (json.JSONDecodeError, ValidationError) as exc:
+        logger.warning("Invalid tool_call arguments type=%s", type(exc).__name__)
         return None, "invalid_tool_input"
 
 
-async def enrich_ticket(title: str, body: str) -> tuple[EnrichmentResult | None, str | None]:
+async def enrich_ticket(
+    title: str, body: str, timeout: float
+) -> tuple[EnrichmentResult | None, str | None]:
     try:
-        return await asyncio.wait_for(_call_llm(title, body), timeout=settings.llm_timeout_seconds)
+        return await asyncio.wait_for(_call_llm(title, body), timeout=timeout)
     except TimeoutError:
-        logger.warning("LLM enrichment timed out after %.1fs", settings.llm_timeout_seconds)
+        logger.warning("LLM enrichment timed out after %.1fs", timeout)
         return None, "timeout"

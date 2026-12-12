@@ -1,5 +1,7 @@
 """PII masking: unit tests for app/services/pii.py."""
 
+import pytest
+
 from app.services.pii import mask_for_llm
 
 # ── Email masking ─────────────────────────────────────────────────────────────
@@ -68,6 +70,32 @@ def test_iban_is_redacted():
     result = mask_for_llm("Please refund to GB29NWBK60161331926819")
     assert "GB29NWBK60161331926819" not in result
     assert "[REDACTED_IBAN]" in result
+
+
+def test_iban_with_spaces_is_fully_redacted():
+    result = mask_for_llm("Refund to AT61 1904 3002 3457 3201 please")
+    assert result == "Refund to [REDACTED_IBAN] please"
+
+
+@pytest.mark.parametrize("prefix", ["ghp", "gho", "ghu", "ghs", "ghr"])
+def test_github_token_is_redacted(prefix):
+    token = prefix + "_" + "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"
+    result = mask_for_llm(f"My token {token} leaked")
+    assert result == "My token [REDACTED_KEY] leaked"
+
+
+def test_github_fine_grained_token_is_redacted():
+    token = (
+        "github_pat_11ABCDEFG0aB3dE6gH9jK2_mN5pQ8sT1vW4yZ7bC0eF3hJ6kL9nP2rS5uV8xA1cD4fG7iJ0lM3oQ6"
+    )
+    result = mask_for_llm(f"Token: {token}")
+    assert result == "Token: [REDACTED_KEY]"
+
+
+@pytest.mark.parametrize("phone", ["0664 1234567", "0664 123 4567", "06641234567", "0316/1234567"])
+def test_local_phone_with_leading_zero_is_fully_masked(phone):
+    result = mask_for_llm(f"Call {phone} today")
+    assert result == "Call [PHONE_1] today"
 
 
 # ── Clean text is unchanged ───────────────────────────────────────────────────

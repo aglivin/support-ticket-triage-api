@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import UTC, datetime
 from uuid import UUID
@@ -7,14 +8,45 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.db import async_session_maker, get_session
 from app.models import EnrichmentStatus, Ticket, TicketCategory, TicketPriority
-from app.schemas import TicketCreate, TicketListResponse, TicketRead
-from app.services.dedup import compute_fingerprint, find_recent_duplicate
+from app.schemas import EnrichmentResult, TicketCreate, TicketListResponse, TicketRead
+from app.services.dedup import compute_fingerprint, current_bucket, find_recent_duplicate
 from app.services.enrichment import enrich_ticket
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tickets", tags=["tickets"])
+
+BACKOFF_SECONDS = 2.0
+TRANSIENT_ERRORS = {"timeout", "connection_error"}
+
+
+async def _backoff(attempt: int) -> None:
+    await asyncio.sleep(BACKOFF_SECONDS * attempt)
+
+
+def _is_transient(error: str | None) -> bool:
+    if error in TRANSIENT_ERRORS:
+        return True
+    if error and error.startswith("api_error:"):
+        status = int(error.removeprefix("api_error:"))
+        return status == 429 or status >= 500
+    return False
+
+
+async def _enrich_with_retries(title: str, body: str) -> tuple[EnrichmentResult | None, str | None]:
+    attempts = max(1, settings.llm_background_attempts)
+    enrichment, error = None, None
+    for attempt in range(1, attempts + 1):
+        enrichment, error = await enrich_ticket(
+            title, body, settings.llm_background_timeout_seconds
+        )
+        if enrichment or not _is_transient(error):
+            break
+        if attempt < attempts:
+            await _backoff(attempt)
+    return enrichment, error
 
 
 async def _background_enrich(ticket_id: UUID) -> None:
@@ -23,9 +55,15 @@ async def _background_enrich(ticket_id: UUID) -> None:
         ticket = result.scalar_one_or_none()
         if not ticket or ticket.enrichment_status == EnrichmentStatus.completed:
             return
+        title, body = ticket.title, ticket.body
 
-        enrichment, error = await enrich_ticket(ticket.title, ticket.body)
+    enrichment, error = await _enrich_with_retries(title, body)
 
+    async with async_session_maker() as session:
+        result = await session.execute(select(Ticket).where(Ticket.id == ticket_id))
+        ticket = result.scalar_one_or_none()
+        if not ticket:
+            return
         if enrichment:
             ticket.category = enrichment.category
             ticket.priority = enrichment.priority
@@ -37,7 +75,6 @@ async def _background_enrich(ticket_id: UUID) -> None:
         else:
             ticket.enrichment_status = EnrichmentStatus.failed
             ticket.enrichment_error = error
-
         await session.commit()
         logger.info(
             "Background enrichment finished ticket_id=%s status=%s",
@@ -54,10 +91,10 @@ async def create_ticket(
     session: AsyncSession = Depends(get_session),
 ) -> Ticket:
     email = payload.customer_email  # already lowercased by validator
-    fingerprint = compute_fingerprint(email, payload.body)
+    fingerprint = compute_fingerprint(email, payload.body, current_bucket())
 
     # Fast path: duplicate within window → return existing ticket (idempotent)
-    existing = await find_recent_duplicate(session, fingerprint)
+    existing = await find_recent_duplicate(session, email, payload.body)
     if existing:
         response.status_code = 200
         return existing
@@ -82,7 +119,7 @@ async def create_ticket(
         return ticket
 
     # Attempt synchronous enrichment within the configured timeout budget
-    enrichment, error = await enrich_ticket(ticket.title, ticket.body)
+    enrichment, error = await enrich_ticket(ticket.title, ticket.body, settings.llm_timeout_seconds)
 
     if enrichment:
         ticket.category = enrichment.category
@@ -95,8 +132,7 @@ async def create_ticket(
         await session.commit()
         await session.refresh(ticket)
         response.status_code = 201
-    elif error == "timeout":
-        # LLM slow: return immediately, finish enrichment after response
+    elif _is_transient(error):
         ticket.enrichment_status = EnrichmentStatus.pending
         ticket.enrichment_error = error
         await session.commit()

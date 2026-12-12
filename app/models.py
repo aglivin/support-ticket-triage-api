@@ -46,7 +46,7 @@ class Ticket(Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     customer_email: Mapped[str] = mapped_column(String(320), nullable=False)
-    # sha256 hex of (email_lower + normalized_body); globally unique — see dedup service
+    # sha256 hex of (email_lower + normalized_body + time bucket); see dedup service
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     category: Mapped[TicketCategory | None] = mapped_column(
         SAEnum(TicketCategory, name="ticket_category"), nullable=True

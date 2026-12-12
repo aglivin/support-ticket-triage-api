@@ -189,3 +189,10 @@ async def test_sweep_respects_concurrency_limit(monkeypatch):
         await main._sweep_pending_tickets()
 
     assert peak == 2
+
+
+async def test_shutdown_survives_a_crashed_sweep():
+    with patch("app.main.async_session_maker", side_effect=ConnectionRefusedError):
+        async with main.lifespan(app):
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)

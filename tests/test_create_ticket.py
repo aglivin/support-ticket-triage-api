@@ -28,14 +28,14 @@ async def test_create_ticket_llm_failure_returns_201_with_failed_status(client):
     with patch(
         "app.api.tickets.enrich_ticket",
         new_callable=AsyncMock,
-        return_value=(None, "api_error:500"),
+        return_value=(None, "api_error:400"),
     ):
         r = await client.post("/tickets", json=TICKET_PAYLOAD)
 
     assert r.status_code == 201
     body = r.json()
     assert body["enrichment_status"] == "failed"
-    assert body["enrichment_error"] == "api_error:500"
+    assert body["enrichment_error"] == "api_error:400"
     assert body["category"] is None
     assert body["priority"] is None
 
@@ -76,3 +76,16 @@ async def test_empty_body_rejected(client, mock_enrich):
     bad = {**TICKET_PAYLOAD, "body": "   "}
     r = await client.post("/tickets", json=bad)
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("error", ["api_error:429", "api_error:503", "connection_error"])
+async def test_create_ticket_transient_error_returns_202(client, error):
+    with (
+        patch("app.api.tickets.enrich_ticket", new_callable=AsyncMock, return_value=(None, error)),
+        patch("app.api.tickets._background_enrich", new_callable=AsyncMock) as background,
+    ):
+        response = await client.post("/tickets", json=TICKET_PAYLOAD)
+
+    assert response.status_code == 202
+    assert response.json()["enrichment_status"] == "pending"
+    background.assert_awaited_once()

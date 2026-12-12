@@ -132,8 +132,7 @@ async def create_ticket(
         await session.commit()
         await session.refresh(ticket)
         response.status_code = 201
-    elif error == "timeout":
-        # LLM slow: return immediately, finish enrichment after response
+    elif _is_transient(error):
         ticket.enrichment_status = EnrichmentStatus.pending
         ticket.enrichment_error = error
         await session.commit()

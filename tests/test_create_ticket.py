@@ -19,7 +19,7 @@ async def test_create_ticket_returns_201_with_enrichment(client, mock_enrich):
     assert body["sentiment"] == "negative"
     assert body["summary"] == ENRICHMENT_RESULT.summary
     assert body["title"] == TICKET_PAYLOAD["title"]
-    assert body["customer_email"] == "anna@example.com"
+    assert body["customer_email"] == "maria@example.com"
     assert "id" in body
 
 

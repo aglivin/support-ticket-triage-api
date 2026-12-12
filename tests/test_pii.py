@@ -8,8 +8,8 @@ from app.services.pii import mask_for_llm
 
 
 def test_email_local_part_is_masked():
-    result = mask_for_llm("Contact me at anna@example.com please")
-    assert "anna" not in result
+    result = mask_for_llm("Contact me at maria@example.com please")
+    assert "maria" not in result
     assert "[EMAIL_1]@example.com" in result
 
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# run_and_test.sh — start the stack and smoke-test the API
+# scripts/smoke_test.sh — start the stack and smoke-test the API
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
 # ── 1. Verify .env exists and has an API key ──────────────────────────────────
 if [ ! -f .env ]; then
@@ -41,7 +42,7 @@ echo ""
 echo ">>> Smoke test 2: create ticket (expect 201)"
 RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST http://localhost:8000/tickets \
   -H "Content-Type: application/json" \
-  -d '{"title":"Charged twice for October","body":"I see two charges of 49 on my card from Oct 3. Please refund one.","customer_email":"anna@example.com"}')
+  -d '{"title":"Invoice shows the wrong VAT rate","body":"The invoice from 12 March lists 19 percent VAT. My company is in Austria and should pay 20 percent. Please send a corrected invoice.","customer_email":"maria@example.com"}')
 HTTP_STATUS=$(echo "$RESPONSE" | grep "HTTP_STATUS:" | cut -d: -f2)
 BODY=$(echo "$RESPONSE" | grep -v "HTTP_STATUS:")
 echo "HTTP $HTTP_STATUS"
@@ -51,7 +52,7 @@ echo ""
 echo ">>> Smoke test 3: duplicate within window (expect 200)"
 RESPONSE2=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST http://localhost:8000/tickets \
   -H "Content-Type: application/json" \
-  -d '{"title":"Charged twice for October","body":"I see two charges of 49 on my card from Oct 3. Please refund one.","customer_email":"anna@example.com"}')
+  -d '{"title":"Invoice shows the wrong VAT rate","body":"The invoice from 12 March lists 19 percent VAT. My company is in Austria and should pay 20 percent. Please send a corrected invoice.","customer_email":"maria@example.com"}')
 HTTP_STATUS2=$(echo "$RESPONSE2" | grep "HTTP_STATUS:" | cut -d: -f2)
 BODY2=$(echo "$RESPONSE2" | grep -v "HTTP_STATUS:")
 echo "HTTP $HTTP_STATUS2"

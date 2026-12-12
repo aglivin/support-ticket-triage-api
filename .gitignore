@@ -37,4 +37,3 @@ htmlcov/
 # Claude Code / AI planning artifacts
 .claude/
 CLAUDE.md
-docs/

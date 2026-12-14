@@ -1,0 +1,30 @@
+{
+  "options": {"prefix": "triage", "title": "How a ticket flows", "description": "The customer gets an answer within seconds. Slow model calls finish in the background.", "legend": {"kinds": [["app", "API"], ["gold", "Postgres"], ["task", "Step"], ["serve", "LLM"], ["ok", "Done"], ["fail", "Failed"], ["ext", "Answer"], ["cron", "Start of the service"]]}},
+  "lanes": [
+    {"id": "r", "title": "REQUEST", "sub": "POST /tickets"},
+    {"id": "b", "title": "BACKGROUND", "sub": ""}
+  ],
+  "nodes": [
+    {"id": "p", "lane": "r", "kind": "app", "badge": "API", "title": "POST /tickets", "sub": ["~customer sends a ticket"], "w": 176},
+    {"id": "d", "lane": "r", "type": "diamond", "lines": ["known?"], "hw": 56},
+    {"id": "s", "lane": "r", "kind": "gold", "badge": "POSTGRES", "title": "Save as pending", "sub": ["~Postgres"], "w": 176},
+    {"id": "m", "lane": "r", "kind": "task", "badge": "MASK", "title": "Mask PII", "sub": ["~before the model call"], "w": 176},
+    {"id": "l", "lane": "r", "kind": "serve", "badge": "LLM", "title": "Call the LLM", "sub": ["~limit 5 s"], "w": 176},
+    {"id": "o", "lane": "r", "kind": "ok", "badge": "ANSWER", "title": "201 completed", "sub": ["~result saved"], "w": 176},
+    {"id": "x", "lane": "r", "kind": "ext", "badge": "ANSWER", "title": "200 existing ticket", "sub": ["~same ticket in the window"], "w": 176, "under": "d"},
+    {"id": "f", "lane": "r", "kind": "fail", "badge": "ANSWER", "title": "201 failed", "sub": ["~permanent error saved"], "w": 176, "under": "o"},
+    {"id": "w", "lane": "b", "kind": "ext", "badge": "ANSWER", "title": "202 pending", "sub": ["~timeout, 429 or 5xx"], "w": 176, "dx": 130},
+    {"id": "t", "lane": "b", "kind": "task", "title": "Background task", "sub": ["~up to 3 calls, 60 s each"], "w": 176},
+    {"id": "q", "lane": "b", "type": "diamond", "lines": ["answer?"], "hw": 56},
+    {"id": "y", "lane": "b", "kind": "ok", "badge": "STATUS", "title": "completed", "sub": ["~result saved"], "w": 176},
+    {"id": "z", "lane": "b", "kind": "fail", "badge": "STATUS", "title": "failed", "sub": ["~error saved"], "w": 176, "under": "q"},
+    {"id": "u", "lane": "b", "kind": "cron", "badge": "START", "title": "Startup sweep", "sub": ["~picks up open tickets"], "w": 176, "under": "t"}
+  ],
+  "edges": [
+    {"from": "p", "to": "d", "style": "step"}, {"from": "d", "to": "s", "style": "step", "label": "no", "labelPos": "start"}, {"from": "d", "to": "x", "style": "ctl", "label": "yes", "labelPos": "start"},
+    {"from": "s", "to": "m", "style": "step"}, {"from": "m", "to": "l", "style": "step"}, {"from": "l", "to": "o", "style": "step"},
+    {"from": "l", "to": "f", "style": "fail"}, {"from": "l", "to": "w", "style": "ctl"}, {"from": "w", "to": "t", "style": "step"},
+    {"from": "t", "to": "q", "style": "step"}, {"from": "q", "to": "y", "style": "step", "label": "yes", "labelPos": "start"}, {"from": "q", "to": "z", "style": "fail", "label": "no", "labelPos": "start"},
+    {"from": "u", "to": "t", "style": "ctl"}
+  ]
+}

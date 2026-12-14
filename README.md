@@ -10,20 +10,7 @@ A FastAPI service that triages support tickets with an LLM and stores them in Po
 
 ## How a request flows
 
-```mermaid
-flowchart TD
-    A[POST /tickets] --> B{Same ticket in the dedup window?}
-    B -- yes --> C[200 with the existing ticket]
-    B -- no --> D[Save ticket as pending]
-    D --> E[Mask PII and call the LLM, 5 s limit]
-    E -- answer in time --> F[Save result, 201 completed]
-    E -- permanent error --> G[Save error, 201 failed]
-    E -- timeout, 429, 5xx --> H[202 pending]
-    H --> I[Background task: up to 3 calls, 60 s each]
-    I -- answer --> J[completed]
-    I -- still failing --> K[failed]
-    L[Startup sweep] --> I
-```
+[![How a ticket flows: request, LLM call and background retry](docs/diagrams/flow.svg)](docs/diagrams/flow.svg?raw=true)
 
 ## What it shows
 
